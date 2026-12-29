@@ -6,18 +6,43 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { CompanyAnalysis, STARStory, TargetConditions } from "../types";
 
+export const isSafeHttpUrl = (url: unknown): url is string => {
+  if (typeof url !== 'string') return false;
+  try {
+    const { protocol } = new URL(url);
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
 export const analyzeCultureFit = async (
   stories: STARStory[],
   conditions: TargetConditions,
   userApiKey?: string
 ): Promise<CompanyAnalysis[]> => {
-  const apiKey = userApiKey || (process.env.GEMINI_API_KEY as string);
-  const ai = new GoogleGenAI({ apiKey });
+  if (!userApiKey) {
+    throw new Error("Gemini API 키가 입력되지 않았습니다. API 키를 입력한 뒤 다시 시도해주세요.");
+  }
+  const ai = new GoogleGenAI({ apiKey: userApiKey });
 
   // 구체적인 분석을 위해 스토리 요약 정보를 강화
-  const storySummary = stories.map(s => `- [${s.competency}] 상황: ${s.situation.substring(0, 40)}... / 행동: ${s.action.substring(0, 40)}... / 결과: ${s.result.substring(0, 40)}...`).join('\n');
-  const jobCondition = conditions.jobs.length > 0 ? conditions.jobs.join(', ') : conditions.customJob;
-  const sizeCondition = conditions.companySizes.join(', ');
+  const clip = (v: string | undefined, max: number) => {
+    const t = (v || '').replace(/\s+/g, ' ').trim();
+    return t.length > max ? `${t.substring(0, max)}...` : t;
+  };
+  const storySummary = stories.map(s => [
+    `- [${clip(s.competency, 80)}]`,
+    `  상황: ${clip(s.situation, 400)}`,
+    `  과업: ${clip(s.task, 300)}`,
+    `  행동: ${clip(s.action, 600)}`,
+    `  결과: ${clip(s.result, 400)}`
+  ].join('\n')).join('\n');
+  const jobCondition = [
+    ...conditions.jobs.filter(j => j !== '직접 입력'),
+    conditions.customJob.trim()
+  ].filter(Boolean).join(', ') || '제한 없음';
+  const sizeCondition = conditions.companySizes.join(', ') || '상관없음';
   const targetCompanyText = conditions.targetCompany ? `[목표 특정 기업: ${conditions.targetCompany}]` : "";
 
   const systemInstruction = `
@@ -198,7 +223,7 @@ ${conditions.targetCompany ? `- 목표 특정 기업: ${conditions.targetCompany
       reviewAnalysis: c.review_analysis || "",
       evidenceSummary: c.evidence_summary || "",
       reliability: c.culture_fit_score > 85 ? 'Verified' : 'Reference',
-      sources: c.sources || [],
+      sources: (Array.isArray(c.sources) ? c.sources : []).filter((s: any) => isSafeHttpUrl(s?.url)),
       appealPoint: c.appeal_point || "",
       caution: c.caution || ""
     }));

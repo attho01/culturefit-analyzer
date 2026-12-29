@@ -178,14 +178,15 @@ ${text.substring(0, 10000)}
     return { text: fullText, stories: filtered };
   };
 
-  const parseExcel = async (file: File): Promise<STARStory[]> => {
+  const parseExcel = async (file: File): Promise<{ text: string, stories: STARStory[] }> => {
     const data = await file.arrayBuffer();
     const workbook = XLSX.read(data);
     const firstSheetName = workbook.SheetNames[0];
     const worksheet = workbook.Sheets[firstSheetName];
     const json = XLSX.utils.sheet_to_json(worksheet) as any[];
+    const text = XLSX.utils.sheet_to_csv(worksheet);
 
-    return json
+    const stories = json
       .map((row) => {
         const competency = row.Competency || row['역량명'] || row.Title || row['제목'] || "미지정";
         const keywords = (row.Keywords || row['키워드'] || "").split(/[,\s]+/).filter((k: string) => k.length > 0);
@@ -211,6 +212,8 @@ ${text.substring(0, 10000)}
         (s.situation.length > 2 || s.action.length > 2)
       )
       .map((s, idx) => ({ ...s, no: idx + 1 }));
+
+    return { text, stories };
   };
 
   const parseFile = async (file: File) => {
@@ -219,20 +222,32 @@ ${text.substring(0, 10000)}
       let extractedStories: STARStory[] = [];
       let rawText = "";
       
-      if (file.name.endsWith('.pdf')) {
+      if (/\.pdf$/i.test(file.name)) {
         const { text, stories } = await parsePDF(file);
         extractedStories = stories;
         rawText = text;
       } else {
-        extractedStories = await parseExcel(file);
+        const { text, stories } = await parseExcel(file);
+        extractedStories = stories;
+        rawText = text;
       }
 
       let aiResult: any = null;
-      if (userApiKey) {
+      const isPdf = /\.pdf$/i.test(file.name);
+      if (userApiKey && rawText.trim()) {
         try {
-          aiResult = await extractStoriesWithAI(rawText || JSON.stringify(file.name), userApiKey);
-          if (aiResult?.stories?.length > 0) {
-              extractedStories = aiResult.stories.map((s: any, idx: number) => ({ ...s, no: idx + 1 }));
+          aiResult = await extractStoriesWithAI(rawText, userApiKey);
+          // 엑셀은 열 구조로 이미 정확히 파싱되므로, 로컬 파싱이 실패했을 때만 AI 추출 결과로 대체한다.
+          if (aiResult?.stories?.length > 0 && (isPdf || extractedStories.length === 0)) {
+              extractedStories = aiResult.stories.map((s: any, idx: number) => ({
+                competency: String(s.competency || "경험 분석"),
+                situation: String(s.situation || ""),
+                task: String(s.task || ""),
+                action: String(s.action || ""),
+                result: String(s.result || ""),
+                keywords: Array.isArray(s.keywords) ? s.keywords.map(String) : [],
+                no: idx + 1
+              }));
           }
         } catch (aiErr: any) {
           const errMsg = aiErr?.message || "";

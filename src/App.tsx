@@ -116,7 +116,8 @@ export default function App() {
     // Only save to local state for this session, per user request
     setUserApiKey(key);
     setShowApiKeyModal(false);
-    setStep(1);
+    // 분석 도중(Step3) 키만 교체하는 경우에는 현재 단계를 유지한다.
+    setStep((s) => (s === 0 ? 1 : s));
   };
 
   return (

@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { CompanyAnalysis, TargetConditions, STARStory } from '../types';
-import { analyzeCultureFit } from '../services/geminiService';
+import { analyzeCultureFit, isSafeHttpUrl } from '../services/geminiService';
 
 interface Step3Props {
   conditions: TargetConditions;
@@ -456,7 +456,7 @@ export default function Step3({ conditions, stories, userApiKey, onComplete, onR
                                       <div className="w-1 h-3 bg-brand rounded-full" /> 매칭된 나의 SB 경험
                                    </div>
                                    <div className="text-sm font-medium text-ink-muted dark:text-slate-300 leading-relaxed space-y-4">
-                                      <div dangerouslySetInnerHTML={{ __html: company.matchedExperienceDetail.replace(/\n/g, '<br/>') }} />
+                                      <div className="whitespace-pre-line">{company.matchedExperienceDetail}</div>
                                    </div>
                                 </div>
 
@@ -511,7 +511,7 @@ export default function Step3({ conditions, stories, userApiKey, onComplete, onR
                                     {company.sources.map(ref => (
                                       <button 
                                         key={ref.title}
-                                        onClick={() => window.open(ref.url, '_blank')}
+                                        onClick={() => { if (isSafeHttpUrl(ref.url)) window.open(ref.url, '_blank', 'noopener,noreferrer'); }}
                                         className="card p-5 hover:border-brand transition-all group/ref text-left bg-white dark:bg-slate-900"
                                       >
                                         <div className="flex items-center justify-between gap-3">
