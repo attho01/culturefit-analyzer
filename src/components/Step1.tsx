@@ -6,24 +6,20 @@
 import React, { useState, useCallback, useRef } from 'react';
 import * as pdfjs from 'pdfjs-dist';
 import * as XLSX from 'xlsx';
-import { 
-  Paperclip, 
-  CheckCircle, 
-  AlertCircle, 
-  ChevronDown, 
-  Edit2, 
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle,
+  ChevronDown,
   ExternalLink,
-  Loader2,
-  ChevronRight,
-  Target,
-  Trophy,
-  Hammer,
-  Layers
+  FileUp,
+  Loader2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GoogleGenAI } from "@google/genai";
 import { STARStory, AIProfile } from '../types';
 import { GEMINI_MODEL } from '../services/geminiService';
+import { callWithRetry, classifyGeminiError, describeGeminiError, describeWait } from '../services/geminiRetry';
 
 // PDF.js worker setup
 pdfjs.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
@@ -38,6 +34,7 @@ export default function Step1({ userApiKey, onComplete }: Step1Props) {
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isParsing, setIsParsing] = useState(false);
+  const [waitNote, setWaitNote] = useState<string | null>(null);
   const [stories, setStories] = useState<STARStory[]>([]);
   const [profile, setProfile] = useState<AIProfile | null>(null);
   const [expandedStory, setExpandedStory] = useState<number | null>(null);
@@ -49,11 +46,11 @@ export default function Step1({ userApiKey, onComplete }: Step1Props) {
   const handleFile = async (selectedFile: File) => {
     setError(null);
     if (!selectedFile.name.match(/\.(pdf|xlsx|xls)$/i)) {
-      setError("PDF 또는 Excel 파일만 업로드 가능합니다");
+      setError("PDF 또는 Excel 파일만 올릴 수 있습니다. 파일 형식을 확인해 주세요.");
       return;
     }
     if (selectedFile.size > 10 * 1024 * 1024) {
-      setError("파일 용량은 10MB를 초과할 수 없습니다");
+      setError("파일이 10MB를 넘습니다. 10MB 이하 파일로 다시 올려 주세요.");
       return;
     }
 
@@ -63,17 +60,20 @@ export default function Step1({ userApiKey, onComplete }: Step1Props) {
 
   const extractStoriesWithAI = async (text: string, apiKey: string): Promise<any> => {
     const ai = new GoogleGenAI({ apiKey });
-    let retryCount = 0;
-    const maxRetries = 2;
-    const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
     const prompt = `
-당신은 취업 컨설턴트 보조 AI입니다. 다음 텍스트에서 취업용 '경험 스토리'들을 분석하여 '가치 체계'를 추출하고 JSON 데이터로 변환하십시오.
+당신은 취업 컨설턴트 보조 AI입니다. 다음 텍스트에서 취업용 '경험 스토리'를 읽고, 그 안의 행동과 선택에서 드러나는 지원자의 '인성·가치관'을 도출해 JSON으로 변환하십시오.
+
+[인성·가치관 키워드]
+- 스토리 속 행동과 선택에서 드러나는 인성(사람됨, 일하는 태도)과 가치관(중요하게 여기는 것)을 5~8개 키워드로 도출합니다.
+- 역량·기술·직무 지식(예: 데이터 분석, 엑셀 활용, 마케팅 기획)은 넣지 않습니다. "무엇을 할 줄 아는가"가 아니라 "어떤 사람인가"를 적습니다.
+- 스토리에 근거가 있는 것만 넣습니다. basis 에는 어느 스토리의 어떤 행동에서 드러났는지 한 문장으로 적습니다.
+- 듣기 좋은 말을 고르지 말고, 이 사람이 다른 사람과 구별되는 점이 드러나게 적습니다.
 
 [가치 체계 정의]
 1. 핵심가치(Core Values): 지원자가 인생과 일에서 가장 중요하게 생각하는 근본적인 원칙 (예: 정직, 도전, 성실)
 2. 목표가치(Target Values): 지원자가 업무나 프로젝트를 통해 궁극적으로 달성하고자 하는 목표 (예: 고객 만족, 혁신적 성과, 사회적 공헌)
-3. 수단가치(Instrumental Values): 목표를 달성하기 위해 지원자가 주로 사용하는 방법이나 태도 (예: 데이터 분석, 협업, 빠른 실행력)
+3. 수단가치(Instrumental Values): 목표를 달성하기 위해 지원자가 주로 사용하는 방법이나 태도 (예: 꼼꼼한 확인, 먼저 의견 구하기, 빠른 실행)
 
 [출력 형식]
 {
@@ -87,45 +87,35 @@ export default function Step1({ userApiKey, onComplete }: Step1Props) {
       "keywords": ["키워드1", "키워드2"]
     }
   ],
+  "valueKeywords": [
+    { "keyword": "책임감", "basis": "어느 스토리의 어떤 행동에서 드러났는지 한 문장" }
+  ],
   "valueSystem": {
     "core": ["핵심가치1", "핵심가치2"],
     "target": ["목표가치1", "목표가치2"],
     "instrumental": ["수단가치1", "수단가치2"]
   },
-  "patterns": "지원자의 전반적인 행동 패턴 분석 요약",
-  "resultStyle": "지원자의 성과 서술 스타일 요약"
+  "patterns": "스토리 전반에서 반복되는 행동 방식 요약",
+  "resultStyle": "일하는 태도와 사람을 대하는 방식 요약"
 }
 
 [데이터]
 ${text.substring(0, 10000)}
 `;
 
-    while (retryCount <= maxRetries) {
-      try {
-        const response = await ai.models.generateContent({
-          model: GEMINI_MODEL,
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          config: { responseMimeType: "application/json" }
-        });
-        
-        const jsonText = response.text;
-        if (!jsonText) return null;
-        
-        return JSON.parse(jsonText);
-      } catch (err: any) {
-        const errorMsg = err?.message || "";
-        if (errorMsg.includes("429") || errorMsg.includes("RESOURCE_EXHAUSTED") || errorMsg.includes("high demand")) {
-          retryCount++;
-          if (retryCount <= maxRetries) {
-            await delay(1500 * retryCount); // Exponential-ish backoff
-            continue;
-          }
-        }
-        console.error("AI Extraction failed:", err);
-        throw err; // Re-throw to be caught by parseFile
-      }
-    }
-    return null;
+    // 분당 한도나 서버 과부하는 기다렸다가 자동으로 다시 시도한다.
+    const response = await callWithRetry(
+      () => ai.models.generateContent({
+        model: GEMINI_MODEL,
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        config: { responseMimeType: "application/json" }
+      }),
+      { onWait: (wait) => setWaitNote(wait ? describeWait(wait) : null) }
+    );
+
+    const jsonText = response.text;
+    if (!jsonText) return null;
+    return JSON.parse(jsonText);
   };
 
   const parsePDF = async (file: File): Promise<{ text: string, stories: STARStory[] }> => {
@@ -219,6 +209,7 @@ ${text.substring(0, 10000)}
 
   const parseFile = async (file: File) => {
     setIsParsing(true);
+    setWaitNote(null);
     try {
       let extractedStories: STARStory[] = [];
       let rawText = "";
@@ -251,38 +242,46 @@ ${text.substring(0, 10000)}
               }));
           }
         } catch (aiErr: any) {
-          const errMsg = aiErr?.message || "";
-          if (errMsg.includes("429") || errMsg.includes("RESOURCE_EXHAUSTED")) {
-            throw new Error("현재 AI 모델의 일시적인 사용량 급증으로 분석이 불가능합니다. 잠시 후 다시 시도해주세요. (Error: 429 Resource Exhausted)");
+          const kind = classifyGeminiError(aiErr);
+          // 키·계정·하루 한도 문제는 다음 단계에서도 똑같이 막히므로 여기서 알린다.
+          if (kind === 'key' || kind === 'access' || kind === 'quota-daily' || kind === 'quota') {
+            const info = describeGeminiError(kind);
+            throw new Error(`${info.title}. ${info.body} ${info.tips[0]}`);
           }
           // 기타 AI 오류는 무시하고 진행 (로컬 파싱 결과가 있다면)
         }
       }
 
       if (extractedStories.length === 0) {
-        throw new Error("스토리를 찾을 수 없습니다. 지원 기법(STAR, CAR, PAR, SOAR, SAR 등) 형식이 명확하게 포함되어 있는지 확인하거나, 파일의 텍스트가 복사 가능한 상태인지 확인해주세요.");
+        throw new Error("파일에서 스토리를 찾지 못했습니다. STAR, CAR, PAR, SOAR, SAR 같은 형식의 항목(상황, 행동, 결과 등)이 들어 있는지, 파일의 글자를 복사할 수 있는 상태인지 확인해 주세요.");
       }
 
       setStories(extractedStories);
       
-      const allKeywords = extractedStories.flatMap(s => s.keywords);
-      const uniqueKeywords = Array.from(new Set(allKeywords)).slice(0, 6);
+      // 인성·가치관은 스토리에서 도출한 것만 쓴다. AI가 도출하지 못하면 비워 두고 화면에서 그 사실을 알린다.
+      const strList = (v: unknown): string[] =>
+        Array.isArray(v) ? v.map(x => String(x).trim()).filter(Boolean) : [];
+      const valueKeywords = (Array.isArray(aiResult?.valueKeywords) ? aiResult.valueKeywords : [])
+        .map((v: any) => ({ keyword: String(v?.keyword || '').trim(), basis: String(v?.basis || '').trim() }))
+        .filter((v: { keyword: string }) => v.keyword)
+        .slice(0, 8);
 
       const generatedProfile: AIProfile = {
-        keywords: aiResult?.keywords || uniqueKeywords.length > 0 ? uniqueKeywords : Array.from(new Set(extractedStories.map(s => s.competency))).slice(0, 5),
-        patterns: aiResult?.patterns || "분석적 사고를 바탕으로 문제의 핵심을 파악하고 실행 가능한 대안을 도출하는 경향이 강함",
-        valueSystem: aiResult?.valueSystem || {
-          core: ["성취지향", "문제해결"],
-          target: ["고객 가치 실현", "기술 혁신"],
-          instrumental: ["데이터 기반 분석", "협업 지향성"]
+        keywords: valueKeywords.map((v: { keyword: string }) => v.keyword),
+        valueKeywords,
+        patterns: typeof aiResult?.patterns === 'string' ? aiResult.patterns : "",
+        valueSystem: {
+          core: strList(aiResult?.valueSystem?.core),
+          target: strList(aiResult?.valueSystem?.target),
+          instrumental: strList(aiResult?.valueSystem?.instrumental)
         },
-        resultStyle: aiResult?.resultStyle || "구체적인 수치와 지표를 활용하여 성과를 증명하는 정량적 서술 스타일"
+        resultStyle: typeof aiResult?.resultStyle === 'string' ? aiResult.resultStyle : ""
       };
       setProfile(generatedProfile);
 
     } catch (err: any) {
       console.error(err);
-      setError(err.message || "파일 파싱 중 오류가 발생했습니다.");
+      setError(err.message || "파일을 읽는 중 오류가 발생했습니다. 파일을 확인한 뒤 다시 올려 주세요.");
     } finally {
       setIsParsing(false);
     }
@@ -295,262 +294,246 @@ ${text.substring(0, 10000)}
     }
   }, []);
 
+  const valueGroups = profile
+    ? [
+        { name: '핵심가치', help: '일에서 가장 중요하게 여기는 원칙', items: profile.valueSystem.core },
+        { name: '목표가치', help: '일을 통해 이루려는 것', items: profile.valueSystem.target },
+        { name: '수단가치', help: '목표를 이루려고 주로 쓰는 방식', items: profile.valueSystem.instrumental }
+      ].filter(group => group.items.length > 0)
+    : [];
+
   return (
     <div className="space-y-10">
       <section className="space-y-6">
-        <div className="space-y-2">
-          <h2 className="text-3xl font-black tracking-tight leading-tight">스토리뱅크 파일을 <br className="sm:hidden" /> 업로드해주세요</h2>
-          <p className="text-ink-muted dark:text-slate-400 text-base font-medium leading-relaxed">
-            AI가 당신의 소중한 가치와 경험을 정밀 분석합니다. <br className="hidden sm:block" />
-            V.A.L.U.E 체계를 통해 당신의 역량을 한 눈에 정리해드립니다.
-          </p>
+        <div className="plate">
+          <div className="plate-band ink" aria-hidden="true" />
+          <div className="plate-body space-y-2">
+            <h2 className="title-xl">스토리뱅크 파일 올리기</h2>
+            <p className="text-base text-ink-2 max-w-[40em]">
+              경험 스토리를 정리한 PDF나 Excel 파일을 올리면, 스토리 속 행동에서 드러나는 인성과 가치관을 키워드로 도출합니다.
+            </p>
+          </div>
         </div>
 
         <div
           onDragOver={(e) => e.preventDefault()}
           onDrop={onDrop}
           onClick={() => fileInputRef.current?.click()}
-          className={`relative group h-[220px] rounded-3xl flex flex-col items-center justify-center cursor-pointer transition-all duration-500 overflow-hidden ${
-            error 
-              ? 'bg-red-50 dark:bg-red-950/20 ring-2 ring-red-400' 
-              : file 
-                ? 'bg-brand/5 ring-4 ring-brand/10' 
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-brand/40 hover:shadow-2xl hover:shadow-brand/5'
+          className={`min-h-[220px] rounded-2xl border border-dashed px-6 py-10 flex flex-col items-center justify-center text-center cursor-pointer transition-colors ${
+            error
+              ? 'border-stop bg-stop-soft'
+              : file
+                ? 'border-ink bg-paper'
+                : 'border-rule bg-paper hover:border-ink'
           }`}
         >
-          {!file && !isParsing && (
-            <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-700">
-               <div className="absolute top-0 right-0 w-32 h-32 bg-brand/10 blur-3xl -translate-y-1/2 translate-x-1/2" />
-               <div className="absolute bottom-0 left-0 w-24 h-24 bg-brand-light/10 blur-2xl translate-y-1/2 -translate-x-1/2" />
-            </div>
-          )}
-
-          <input 
-            type="file" 
-            ref={fileInputRef} 
-            className="hidden" 
+          <input
+            type="file"
+            ref={fileInputRef}
+            className="hidden"
             accept=".pdf,.xlsx,.xls"
+            aria-label="스토리뱅크 파일 선택"
             onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])}
           />
-          
+
           {isParsing ? (
-            <div className="flex flex-col items-center gap-4 relative z-10">
-              <div className="relative">
-                <Loader2 className="w-12 h-12 text-brand animate-spin" />
-                <div className="absolute inset-0 blur-xl bg-brand/20 animate-pulse" />
-              </div>
-              <div className="text-center space-y-1">
-                <p className="text-sm font-black text-ink dark:text-white uppercase tracking-widest">Processing</p>
-                <p className="text-xs font-bold text-ink-muted">가치 체계와 경험을 정밀 해독하고 있습니다...</p>
-              </div>
+            <div className="flex flex-col items-center gap-3" role="status">
+              <Loader2 className="w-9 h-9 text-ink animate-spin" aria-hidden="true" />
+              <p className="text-lg font-bold text-ink">파일을 읽는 중입니다</p>
+              {waitNote && <p className="text-base text-ink-2" role="status">{waitNote}</p>}
+              <p className="text-base text-ink-2">스토리와 가치를 정리하고 있습니다. 잠시 기다려 주세요.</p>
             </div>
           ) : file ? (
-            <div className="flex flex-col items-center gap-4 relative z-10 animate-in fade-in zoom-in duration-500">
-              <div className="w-16 h-16 rounded-2xl bg-emerald-500 text-white flex items-center justify-center shadow-lg shadow-emerald-500/20">
-                <CheckCircle className="w-8 h-8" />
+            <div className="flex flex-col items-center gap-3">
+              <p className="text-lg font-bold text-ink break-all">{file.name}</p>
+              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2">
+                <span className="text-sm text-ink-2">{(file.size / 1024 / 1024).toFixed(2)} MB</span>
+                {!error && (
+                  <span className="badge ok">
+                    <CheckCircle className="w-4 h-4" aria-hidden="true" />
+                    읽기 완료
+                  </span>
+                )}
               </div>
-              <div className="text-center">
-                <p className="font-black text-ink dark:text-white text-lg">{file.name}</p>
-                <div className="flex items-center justify-center gap-2 mt-1">
-                  <span className="rail-label text-slate-500 dark:text-slate-400">{(file.size / 1024 / 1024).toFixed(2)} MB</span>
-                  <span className="w-1 h-1 rounded-full bg-slate-300" />
-                  <span className="rail-label text-emerald-500 font-bold">READY FOR ANALYSIS</span>
-                </div>
-              </div>
+              <p className="text-sm text-ink-2">다른 파일로 바꾸려면 여기를 누르거나 파일을 끌어다 놓으세요.</p>
             </div>
           ) : (
-            <div className="flex flex-col items-center gap-4 relative z-10">
-              <div className="w-16 h-16 rounded-2xl bg-brand/5 border border-brand/10 text-brand flex items-center justify-center group-hover:scale-110 transition-transform duration-500">
-                <Paperclip className="w-8 h-8" />
-              </div>
-              <div className="text-center space-y-1">
-                <p className="text-lg font-black text-ink dark:text-white">클릭하거나 파일을 여기로 드래그 하세요</p>
-                <p className="text-xs font-bold text-ink-muted uppercase tracking-widest">PDF, Excel Support &middot; Max 10MB</p>
-              </div>
+            <div className="flex flex-col items-center gap-3">
+              <FileUp className="w-9 h-9 text-ink-2" aria-hidden="true" />
+              <p className="text-lg font-bold text-ink">여기를 눌러 파일을 고르거나, 파일을 끌어다 놓으세요</p>
+              <p className="text-base text-ink-2">PDF, Excel(xlsx, xls) · 10MB 이하</p>
             </div>
           )}
-
-          {error && (
-            <motion.div 
-              initial={{ y: 20, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              className="absolute bottom-4 flex items-center gap-2 px-4 py-2 bg-red-500 text-white text-[10px] font-black rounded-lg shadow-lg uppercase tracking-widest mx-4 text-center"
-            >
-              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-              {error}
-            </motion.div>
-          )}
         </div>
+
+        {error && (
+          <motion.div
+            role="alert"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.2 }}
+            className="notice stop"
+          >
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-stop" aria-hidden="true" />
+            <span className="min-w-0 break-words">{error}</span>
+          </motion.div>
+        )}
       </section>
 
       {stories.length > 0 && profile && (
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="space-y-8 pt-4"
+          transition={{ duration: 0.25 }}
+          className="space-y-8"
         >
-          {/* Value System Analysis Section */}
-          <section className="space-y-6">
-             <div className="flex items-center justify-between px-2">
-                <h3 className="rail-label">AI Value Intelligence Report</h3>
-                <span className="text-[10px] font-bold text-brand uppercase tracking-widest px-2 py-0.5 rounded bg-brand/5">Generated System</span>
-             </div>
+          <section className="space-y-5">
+            <div className="space-y-1">
+              <h3 className="text-xl font-bold text-ink">스토리에서 도출한 인성·가치관</h3>
+              <p className="text-base text-ink-2">
+                스토리 속 행동과 선택에서 읽어 낸 추정입니다. 이 키워드를 회사의 조직문화, CEO 철학, 재직자 평판과 견주게 되니, 본인과 맞는지 확인하세요.
+              </p>
+            </div>
 
-             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {/* Core Values */}
-                <div className="card p-8 bg-paper dark:bg-slate-900 border-none shadow-xl hover:shadow-2xl transition-all group overflow-hidden relative">
-                   <div className="absolute top-0 right-0 w-24 h-24 bg-brand/5 rounded-full -translate-y-1/2 translate-x-1/2 group-hover:scale-150 transition-transform duration-700" />
-                   <div className="relative z-10 flex flex-col h-full gap-6">
-                      <div className="flex items-center gap-3">
-                         <div className="w-10 h-10 rounded-xl bg-brand/10 text-brand flex items-center justify-center">
-                            <Trophy className="w-5 h-5" />
-                         </div>
-                         <h4 className="text-lg font-black text-ink dark:text-white">핵심가치</h4>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                         {profile.valueSystem.core.map((v, i) => (
-                           <span key={i} className="px-3 py-1.5 bg-brand/5 text-brand text-[11px] font-black rounded-lg border border-brand/10 uppercase tracking-widest">{v}</span>
-                         ))}
-                      </div>
-                      <p className="text-xs font-bold text-ink-muted/70 leading-relaxed mt-auto">지원자가 인생과 일에서 가장 중요하게 생각하는 원칙</p>
-                   </div>
-                </div>
+            {profile.valueKeywords.length === 0 ? (
+              <p className="notice warn">
+                이 파일에서는 인성·가치관 키워드를 도출하지 못했습니다. 다음 단계로 넘어가면 분석할 때 스토리에서 다시 도출합니다.
+              </p>
+            ) : (
+            <div className="card p-6 md:p-8 space-y-6">
+              <ul className="grid gap-x-10 gap-y-5 md:grid-cols-2">
+                {profile.valueKeywords.map((v, i) => (
+                  <li key={i} className="border-l-2 border-accent pl-4">
+                    <span className="block text-lg font-bold text-ink">{v.keyword}</span>
+                    {v.basis && <span className="block mt-1 text-base text-ink-2">{v.basis}</span>}
+                  </li>
+                ))}
+              </ul>
 
-                {/* Target Values */}
-                <div className="card p-8 bg-paper dark:bg-slate-900 border-none shadow-xl hover:shadow-2xl transition-all group overflow-hidden relative">
-                   <div className="absolute top-0 right-0 w-24 h-24 bg-amber-500/5 rounded-full -translate-y-1/2 translate-x-1/2 group-hover:scale-150 transition-transform duration-700" />
-                   <div className="relative z-10 flex flex-col h-full gap-6">
-                      <div className="flex items-center gap-3">
-                         <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center">
-                            <Target className="w-5 h-5" />
-                         </div>
-                         <h4 className="text-lg font-black text-ink dark:text-white">목표가치</h4>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                         {profile.valueSystem.target.map((v, i) => (
-                           <span key={i} className="px-3 py-1.5 bg-amber-500/5 text-amber-600 text-[11px] font-black rounded-lg border border-amber-500/10 uppercase tracking-widest">{v}</span>
-                         ))}
-                      </div>
-                      <p className="text-xs font-bold text-ink-muted/70 leading-relaxed mt-auto">지원자가 프로젝트를 통해 궁극적으로 달성하고자 하는 지점</p>
-                   </div>
-                </div>
-
-                {/* Instrumental Values */}
-                <div className="card p-8 bg-paper dark:bg-slate-900 border-none shadow-xl hover:shadow-2xl transition-all group overflow-hidden relative">
-                   <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-500/5 rounded-full -translate-y-1/2 translate-x-1/2 group-hover:scale-150 transition-transform duration-700" />
-                   <div className="relative z-10 flex flex-col h-full gap-6">
-                      <div className="flex items-center gap-3">
-                         <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
-                            <Hammer className="w-5 h-5" />
-                         </div>
-                         <h4 className="text-lg font-black text-ink dark:text-white">수단가치</h4>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                         {profile.valueSystem.instrumental.map((v, i) => (
-                           <span key={i} className="px-3 py-1.5 bg-emerald-500/5 text-emerald-600 text-[11px] font-black rounded-lg border border-emerald-500/10 uppercase tracking-widest">{v}</span>
-                         ))}
-                      </div>
-                      <p className="text-xs font-bold text-ink-muted/70 leading-relaxed mt-auto">목표 달성을 위해 주로 사용하는 전략적 행동 방식</p>
-                   </div>
-                </div>
-             </div>
-
+              <dl className="border-t border-rule">
+                {valueGroups.map((group) => (
+                  <div
+                    key={group.name}
+                    className="grid gap-x-8 gap-y-2 py-5 border-b border-rule last:border-b-0 last:pb-0 md:grid-cols-[220px_minmax(0,1fr)]"
+                  >
+                    <dt>
+                      <span className="block text-lg font-bold text-ink">{group.name}</span>
+                      <span className="block text-sm text-ink-2">{group.help}</span>
+                    </dt>
+                    <dd className="text-base text-ink">
+                      <ul className="flex flex-wrap gap-x-5 gap-y-1.5">
+                        {group.items.map((v, i) => (
+                          <li key={i} className="font-semibold">{v}</li>
+                        ))}
+                      </ul>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+            )}
           </section>
 
-          {/* Details Toggle Section */}
-          <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
-             <button 
-               onClick={() => setShowDetails(!showDetails)}
-               className="flex items-center gap-3 mx-auto px-6 py-3 rounded-full bg-slate-50 dark:bg-slate-900 text-[11px] font-black text-ink-muted hover:text-brand transition-all uppercase tracking-[0.2em] border border-slate-200 dark:border-slate-800"
-             >
-                <Layers className={`w-4 h-4 ${showDetails ? 'text-brand' : ''}`} />
-                {showDetails ? "Hide Experience Details" : "View Story Details (SB)"}
-             </button>
-          </div>
-
-          <AnimatePresence>
-            {showDetails && (
-              <motion.section 
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                exit={{ opacity: 0, height: 0 }}
-                className="space-y-4 overflow-hidden"
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+              <h3 className="text-xl font-bold text-ink">읽은 스토리 {stories.length}건</h3>
+              <button
+                type="button"
+                onClick={() => setShowDetails(!showDetails)}
+                aria-expanded={showDetails}
+                className="btn-quiet"
               >
-                 <div className="flex items-center justify-between px-2">
-                    <h3 className="rail-label">Extracted Experiences ({stories.length})</h3>
-                 </div>
-                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {showDetails ? '스토리 목록 접기' : '스토리 목록 펼치기'}
+                <ChevronDown className={`w-5 h-5 transition-transform ${showDetails ? 'rotate-180' : ''}`} aria-hidden="true" />
+              </button>
+            </div>
+
+            <AnimatePresence>
+              {showDetails && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.25 }}
+                  className="overflow-hidden"
+                >
+                  <ul className="space-y-3">
                     {stories.map((s, idx) => (
-                      <div key={idx} className="card p-6 card-hover group">
+                      <li key={idx} className="card p-5 md:p-6">
                         <div className="flex items-start justify-between gap-4">
-                           <div className="space-y-1">
-                              <span className="text-[10px] font-black text-brand uppercase tracking-widest">{s.competency}</span>
-                              <h5 className="font-bold text-ink dark:text-slate-100 group-hover:text-brand transition-colors">{s.result || s.action}</h5>
-                           </div>
-                           <button 
-                              onClick={() => setExpandedStory(expandedStory === idx ? null : idx)}
-                              className="p-1.5 rounded-lg hover:bg-brand/10 transition-colors"
-                           >
-                              <ChevronDown className={`w-4 h-4 text-ink-muted transition-transform ${expandedStory === idx ? 'rotate-180 text-brand' : ''}`} />
-                           </button>
+                          <div className="min-w-0 space-y-1">
+                            <h4 className="text-lg font-bold text-ink">{s.competency}</h4>
+                            <p className="text-base text-ink-2">{s.result || s.action}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedStory(expandedStory === idx ? null : idx)}
+                            aria-expanded={expandedStory === idx}
+                            aria-label={`${s.competency} 스토리 ${expandedStory === idx ? '접기' : '자세히 보기'}`}
+                            className="shrink-0 inline-flex items-center justify-center w-11 h-11 rounded-full border border-rule text-ink hover:border-ink transition-colors cursor-pointer"
+                          >
+                            <ChevronDown className={`w-5 h-5 transition-transform ${expandedStory === idx ? 'rotate-180' : ''}`} />
+                          </button>
                         </div>
                         <AnimatePresence>
                           {expandedStory === idx && (
-                            <motion.div 
+                            <motion.div
                               initial={{ height: 0, opacity: 0 }}
                               animate={{ height: 'auto', opacity: 1 }}
                               exit={{ height: 0, opacity: 0 }}
-                              className="overflow-hidden mt-6 pt-6 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 gap-4"
+                              transition={{ duration: 0.25 }}
+                              className="overflow-hidden"
                             >
-                               {[
-                                 { label: "Situation/Problem", content: s.situation },
-                                 { label: "Action/Effort", content: s.action }
-                               ].map((part) => (
-                                 <div key={part.label} className="space-y-1">
-                                    <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest">{part.label}</label>
-                                    <p className="text-xs font-medium text-ink-muted dark:text-slate-400 leading-relaxed">{part.content || "-"}</p>
-                                 </div>
-                               ))}
+                              <dl className="mt-5 pt-5 border-t border-rule space-y-4">
+                                {[
+                                  { label: '상황', content: s.situation },
+                                  { label: '과업', content: s.task },
+                                  { label: '행동', content: s.action },
+                                  { label: '결과', content: s.result }
+                                ].map((part) => (
+                                  <div key={part.label} className="grid gap-x-6 gap-y-1 md:grid-cols-[72px_minmax(0,1fr)]">
+                                    <dt className="label">{part.label}</dt>
+                                    <dd className="text-base text-ink whitespace-pre-line">{part.content || '-'}</dd>
+                                  </div>
+                                ))}
+                              </dl>
                             </motion.div>
                           )}
                         </AnimatePresence>
-                      </div>
+                      </li>
                     ))}
-                 </div>
-              </motion.section>
-            )}
-          </AnimatePresence>
+                  </ul>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </section>
 
           <button
+            type="button"
             onClick={() => onComplete(stories, profile, file!)}
-            className="btn-primary w-full py-6 text-xl shadow-2xl shadow-brand/20 group cursor-pointer"
+            className="btn-primary w-full text-lg"
           >
-            <div className="flex items-center justify-center gap-3">
-               분석 계속하기
-               <ChevronRight className="w-6 h-6 group-hover:translate-x-1.5 transition-transform" />
-            </div>
+            다음: 목표 정하기
+            <ArrowRight className="w-5 h-5" aria-hidden="true" />
           </button>
         </motion.div>
       )}
 
-      <section className="pt-20">
-        <div className="card p-10 bg-slate-50 dark:bg-slate-900 border-dashed border-slate-300 dark:border-slate-800 flex flex-col md:flex-row items-center gap-10">
-           <div className="flex-1 space-y-3">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 text-[10px] font-black uppercase tracking-widest">Recommended</div>
-              <h4 className="text-2xl font-black tracking-tight">아직 스토리뱅크가 없으신가요?</h4>
-              <p className="text-sm text-ink-muted dark:text-slate-400 font-medium leading-relaxed">
-                The Story Bank에서 나만의 경험을 AI로 한 단계 더 정밀하게 자동 기록해보세요. <br className="hidden lg:block" />
-                기급별 최적화된 형식으로 기록된 데이터는 더욱 강력한 컬쳐핏 분석을 가능하게 합니다.
-              </p>
-           </div>
-           <button 
-              onClick={() => window.open('https://thestorybank.co.kr/', '_blank')}
-              className="btn-secondary px-8 py-5 whitespace-nowrap flex items-center gap-3 group"
-           >
-              파일 생성하러 가기
-              <ExternalLink className="w-5 h-5 text-slate-400 group-hover:text-brand" />
-           </button>
+      <section className="panel-tint p-6 md:p-8 flex flex-col md:flex-row md:items-center gap-6">
+        <div className="flex-1 space-y-2">
+          <h3 className="text-xl font-bold text-ink">스토리뱅크 파일이 아직 없다면</h3>
+          <p className="text-base text-ink-2 max-w-[38em]">
+            스토리뱅크 사이트에서 경험 스토리를 정리해 파일로 만든 뒤, 이 화면에 올리면 됩니다.
+          </p>
         </div>
+        <button
+          type="button"
+          onClick={() => window.open('https://thestorybank.co.kr/', '_blank')}
+          className="btn-secondary whitespace-nowrap"
+        >
+          스토리뱅크 사이트 열기
+          <ExternalLink className="w-5 h-5" aria-hidden="true" />
+        </button>
       </section>
     </div>
   );
