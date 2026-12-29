@@ -45,16 +45,13 @@ const LOADING_MESSAGES = [
 ];
 
 const MICRO_LOGS = [
-  "Gemini-3-Flash 모델 동기화 완료",
-  "기업 홈페이지 크롤링 대기 중...",
-  "지원자 역량 키워드 벡터화 진행",
-  "CEO 인터뷰 텍스트 임베딩 추출",
-  "재직자 평판 데이터 가중치 계산",
-  "컬쳐핏 알고리즘 엔진 가동 중",
-  "실시간 검색 로깅 가동",
-  "SB 에피소드 상황 분석 임계치 도달",
-  "최종 매칭 정확도 검증 세션 시작",
-  "데이터 손실 방지 체크 루틴 수행"
+  "Gemini 모델에 분석 요청 전송",
+  "Google 검색으로 기업 정보 확인 중",
+  "지원자 경험과 인재상 비교 중",
+  "CEO 메시지·경영철학 검토 중",
+  "재직자 평판 정보 검토 중",
+  "항목별 점수 산정 중",
+  "응답 수신 대기 중"
 ];
 
 export default function Step3({ conditions, stories, userApiKey, onComplete, onRequestApiKeyChange }: Step3Props) {
@@ -74,9 +71,12 @@ export default function Step3({ conditions, stories, userApiKey, onComplete, onR
     setLoadingStep(0);
     setMicroLogStep(0);
 
+    // 타임아웃과 응답 중 먼저 끝난 쪽만 화면에 반영한다.
+    let settled = false;
     const timeoutId = setTimeout(() => {
-      if (isMounted && isLoading) {
-        setError("분석 시간이 너무 오래 걸립니다. 네트워크 상태를 확인하시거나 지원 기업 수를 줄여보세요.");
+      if (isMounted && !settled) {
+        settled = true;
+        setError("분석 시간이 너무 오래 걸립니다. 네트워크 상태를 확인한 뒤 다시 시도해주세요.");
         setIsLoading(false);
       }
     }, 90000);
@@ -84,13 +84,15 @@ export default function Step3({ conditions, stories, userApiKey, onComplete, onR
     const runAnalysis = async () => {
       try {
         const data = await analyzeCultureFit(stories, conditions, userApiKey);
-        if (isMounted) {
+        if (isMounted && !settled) {
+          settled = true;
           clearTimeout(timeoutId);
           setResults(data);
           onComplete(data);
         }
       } catch (err: any) {
-        if (isMounted) {
+        if (isMounted && !settled) {
+          settled = true;
           clearTimeout(timeoutId);
           console.error("Gemini Error:", err);
           const errorMsg = err?.message || "알 수 없는 오류가 발생했습니다.";
@@ -296,6 +298,12 @@ export default function Step3({ conditions, stories, userApiKey, onComplete, onR
 
   return (
     <div className="space-y-10">
+      {results.length > 0 && !results[0].searchUsed && (
+        <div className="flex items-start gap-3 p-5 rounded-2xl border border-amber-200 dark:border-amber-900/40 bg-amber-50 dark:bg-amber-950/20 text-amber-700 dark:text-amber-400 text-sm font-bold leading-relaxed">
+          <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+          <p>이번 분석은 실시간 Google 검색 없이 AI의 기존 지식만으로 작성되었습니다. (API 키의 검색 할당량 부족 등) 기업 정보와 출처는 최신이 아니거나 부정확할 수 있으니 반드시 직접 확인하세요.</p>
+        </div>
+      )}
       {/* Header / Filter Bar */}
       <header className="flex flex-col xl:flex-row xl:items-end justify-between gap-8 bg-paper dark:bg-slate-900/50 p-8 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm transition-all duration-500">
         <div className="space-y-3 flex-1">
@@ -506,7 +514,7 @@ export default function Step3({ conditions, stories, userApiKey, onComplete, onR
                               {/* Sources and The Story Bank CTA */}
                               <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
                                 <div className="space-y-4">
-                                  <h4 className="rail-label">Verified Data Sources</h4>
+                                  <h4 className="rail-label">Data Sources</h4>
                                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                     {company.sources.map(ref => (
                                       <button 
@@ -516,7 +524,7 @@ export default function Step3({ conditions, stories, userApiKey, onComplete, onR
                                       >
                                         <div className="flex items-center justify-between gap-3">
                                           <div className="space-y-1">
-                                             <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">{ref.reliability}</div>
+                                             <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">{ref.reliability === 'verified' ? '검색으로 확인됨' : 'AI 제시 · 미확인'}</div>
                                              <div className="text-sm font-black text-ink dark:text-white group-hover/ref:text-brand line-clamp-1">{ref.title}</div>
                                           </div>
                                           <ExternalLink className="w-4 h-4 text-slate-300 group-hover/ref:text-brand shrink-0" />

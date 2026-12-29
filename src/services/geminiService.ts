@@ -6,6 +6,8 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { CompanyAnalysis, STARStory, TargetConditions } from "../types";
 
+export const GEMINI_MODEL = "gemini-2.5-flash";
+
 export const isSafeHttpUrl = (url: unknown): url is string => {
   if (typeof url !== 'string') return false;
   try {
@@ -113,7 +115,7 @@ ${conditions.targetCompany ? `- 목표 특정 기업: ${conditions.targetCompany
 
     const callAI = async (useSearch: boolean) => {
       return await (ai as any).models.generateContent({
-        model: "gemini-2.5-flash",
+        model: GEMINI_MODEL,
         contents: [{ role: "user", parts: [{ text: "지원자의 스토리뱅크(SB)와 가장 컬쳐핏이 잘 맞는 국내외 기업 5곳을 인재상 및 CEO 철학 기반으로 깊이 있게 비교 분석하여 JSON으로 출력하세요. 인용 태그([cite:X])는 절대 사용하지 마세요." }] }],
         config: {
           systemInstruction,
@@ -123,6 +125,7 @@ ${conditions.targetCompany ? `- 목표 특정 기업: ${conditions.targetCompany
     };
 
     let response;
+    let searchRequested = true;
     try {
       response = await retryWithDelay(() => callAI(true));
     } catch (err: any) {
@@ -130,13 +133,44 @@ ${conditions.targetCompany ? `- 목표 특정 기업: ${conditions.targetCompany
       // doesn't have quota for Google Search Grounding. Fallback to base model without search.
       if (err.message?.includes('429') || err.message?.includes('quota') || err.status === 'RESOURCE_EXHAUSTED' || err.status === 429) {
         console.warn("Search Grounding quota exceeded or billing not enabled. Falling back to base model without search.");
+        searchRequested = false;
         response = await retryWithDelay(() => callAI(false));
       } else {
         throw err;
       }
     }
 
-    const text = response.text || '{"companies":[]}';
+    const text = response.text || '';
+
+    // 모델이 실제로 검색해 근거로 삼은 페이지 목록. 모델이 JSON에 스스로 적은 출처와 구분하기 위해 사용한다.
+    const groundingChunks: any[] = searchRequested
+      ? (response.candidates?.[0]?.groundingMetadata?.groundingChunks || [])
+      : [];
+    const hostOf = (value: unknown): string => {
+      if (typeof value !== 'string' || !value.trim()) return '';
+      try {
+        return new URL(value.includes('://') ? value : `https://${value}`).hostname.toLowerCase().replace(/^www\./, '');
+      } catch {
+        return '';
+      }
+    };
+    const groundedHosts = new Set<string>();
+    groundingChunks.forEach((chunk: any) => {
+      // Gemini API의 검색 근거는 uri가 리다이렉트 주소이고 title에 도메인이 담기는 경우가 많다.
+      [chunk?.web?.domain, chunk?.web?.title, chunk?.web?.uri].forEach((v) => {
+        const host = hostOf(v);
+        if (host && host.includes('.') && !host.endsWith('vertexaisearch.cloud.google.com')) groundedHosts.add(host);
+      });
+    });
+    const searchUsed = groundingChunks.length > 0;
+    const isGroundedUrl = (url: string) => {
+      const host = hostOf(url);
+      if (!host) return false;
+      for (const g of groundedHosts) {
+        if (host === g || host.endsWith(`.${g}`) || g.endsWith(`.${host}`)) return true;
+      }
+      return false;
+    };
     
     // Robust JSON extraction and repair
     const extractAndRepairJson = (rawText: string) => {
@@ -197,24 +231,40 @@ ${conditions.targetCompany ? `- 목표 특정 기업: ${conditions.targetCompany
         return JSON.parse(candidate);
       } catch (e) {
         console.error("JSON Parse Error on candidate:", candidate);
-        // Fallback to minimal structure if totally broken
-        if (candidate.includes('"companies"')) return { companies: [] };
-        throw e;
+        return null;
       }
     };
 
-    const data = extractAndRepairJson(text);
-    
-    return data.companies.map((c: any) => ({
-      rank: c.rank,
-      name: c.name,
-      industry: c.industry,
-      size: c.size,
-      score: c.culture_fit_score,
+    const data = text ? extractAndRepairJson(text) : null;
+    const companies: any[] = Array.isArray(data?.companies) ? data.companies.filter((c: any) => c && c.name) : [];
+    if (companies.length === 0) {
+      throw new Error("AI 응답에서 기업 분석 결과를 읽지 못했습니다. 응답이 중간에 끊겼거나 형식이 올바르지 않습니다. 다시 시도해주세요.");
+    }
+
+    const num = (v: unknown, max: number) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(0, Math.min(max, Math.round(n))) : 0;
+    };
+
+    return companies.map((c: any, idx: number) => {
+      const sources = (Array.isArray(c.sources) ? c.sources : [])
+        .filter((s: any) => isSafeHttpUrl(s?.url))
+        .map((s: any) => ({
+          title: String(s.title || s.url),
+          url: s.url as string,
+          reliability: (isGroundedUrl(s.url) ? 'verified' : 'unverified') as 'verified' | 'unverified'
+        }));
+
+      return {
+      rank: num(c.rank, 99) || idx + 1,
+      name: String(c.name),
+      industry: String(c.industry || ""),
+      size: String(c.size || ""),
+      score: num(c.culture_fit_score, 100),
       subScores: {
-        culture: c.culture_match,
-        ceo: c.ceo_match,
-        review: c.review_match,
+        culture: num(c.culture_match, 40),
+        ceo: num(c.ceo_match, 30),
+        review: num(c.review_match, 30),
       },
       matchedStories: c.matched_stories || [],
       matchedExperienceDetail: c.matched_experience_detail || "",
@@ -222,11 +272,13 @@ ${conditions.targetCompany ? `- 목표 특정 기업: ${conditions.targetCompany
       ceoAnalysis: c.ceo_analysis || "",
       reviewAnalysis: c.review_analysis || "",
       evidenceSummary: c.evidence_summary || "",
-      reliability: c.culture_fit_score > 85 ? 'Verified' : 'Reference',
-      sources: (Array.isArray(c.sources) ? c.sources : []).filter((s: any) => isSafeHttpUrl(s?.url)),
+      reliability: (sources.some((s: { reliability: string }) => s.reliability === 'verified') ? 'Verified' : 'Reference') as 'Verified' | 'Reference',
+      searchUsed,
+      sources,
       appealPoint: c.appeal_point || "",
       caution: c.caution || ""
-    }));
+      };
+    });
   } catch (error: any) {
     console.error("Analysis failed:", error);
     let readableMsg = error.message || "알 수 없는 오류가 발생했습니다.";

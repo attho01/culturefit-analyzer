@@ -6,6 +6,7 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GoogleGenAI } from "@google/genai";
+import { GEMINI_MODEL } from '../services/geminiService';
 import { 
   Key, 
   ExternalLink, 
@@ -38,7 +39,7 @@ export default function APIKeyModal({ onSave, onClose }: APIKeyModalProps) {
       // Verification call
       const verifyAi = new GoogleGenAI({ apiKey: apiKey.trim() });
       await (verifyAi as any).models.generateContent({ 
-        model: "gemini-2.5-flash",
+        model: GEMINI_MODEL,
         contents: "hi" 
       });
       
@@ -60,7 +61,7 @@ export default function APIKeyModal({ onSave, onClose }: APIKeyModalProps) {
       if (readableMsg.includes('API_KEY_INVALID') || readableMsg.includes('invalid')) {
         setError("유효하지 않은 API Key입니다. 키를 다시 확인해주세요.");
       } else if (readableMsg.includes('not found') || readableMsg.includes('NOT_FOUND')) {
-        setError("이 API 키로는 Gemini 모델(gemini-2.5-flash)에 접근할 수 없습니다. 권한이나 지역 제한을 확인해주세요.");
+        setError(`이 API 키로는 Gemini 모델(${GEMINI_MODEL})에 접근할 수 없습니다. 권한이나 지역 제한을 확인해주세요.`);
       } else {
         setError(`API Key 승인 실패: ${readableMsg}`);
       }

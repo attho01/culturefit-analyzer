@@ -23,6 +23,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { GoogleGenAI } from "@google/genai";
 import { STARStory, AIProfile } from '../types';
+import { GEMINI_MODEL } from '../services/geminiService';
 
 // PDF.js worker setup
 pdfjs.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
@@ -102,7 +103,7 @@ ${text.substring(0, 10000)}
     while (retryCount <= maxRetries) {
       try {
         const response = await ai.models.generateContent({
-          model: "gemini-2.5-flash",
+          model: GEMINI_MODEL,
           contents: [{ role: "user", parts: [{ text: prompt }] }],
           config: { responseMimeType: "application/json" }
         });

@@ -48,7 +48,8 @@ export interface CompanyAnalysis {
   ceoAnalysis: string; // CEO 철학/경영 방침 분석 근거
   reviewAnalysis: string; // 재직자 평판/실제 근무 환경 분석 근거
   evidenceSummary: string; // 종합 근거 요약
-  reliability: 'Verified' | 'Reference';
+  reliability: 'Verified' | 'Reference'; // 검색 근거와 일치하는 출처가 하나 이상 있으면 Verified
+  searchUsed: boolean; // 이번 분석에 Google 검색 근거가 실제로 사용되었는지
   sources: { title: string; url: string; reliability: 'verified' | 'unverified' }[];
   appealPoint: string;
   caution: string;
