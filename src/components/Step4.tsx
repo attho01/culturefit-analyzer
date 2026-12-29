@@ -34,6 +34,14 @@ interface Step4Props {
   onRestart: () => void;
 }
 
+const esc = (value: unknown): string =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 export default function Step4({ fileName, stories, profile, results, onRestart }: Step4Props) {
   const [copySuccess, setCopySuccess] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -92,11 +100,11 @@ export default function Step4({ fileName, stories, profile, results, onRestart }
         <table class="profile-table">
             <tr>
                 <td class="label">핵심 역량</td>
-                <td style="font-weight: 700;">${profile.keywords.join(' · ')}</td>
+                <td style="font-weight: 700;">${esc(profile.keywords.join(' · '))}</td>
             </tr>
             <tr>
                 <td class="label">핵심 가치</td>
-                <td>${[...profile.valueSystem.core, ...profile.valueSystem.target, ...profile.valueSystem.instrumental].join(', ')}</td>
+                <td>${esc([...profile.valueSystem.core, ...profile.valueSystem.target, ...profile.valueSystem.instrumental].join(', '))}</td>
             </tr>
         </table>
     </div>
@@ -108,23 +116,23 @@ export default function Step4({ fileName, stories, profile, results, onRestart }
             <div class="company-card">
                 <div class="company-header">
                     <div>
-                        <div style="font-size: 11px; color: #94a3b8; font-weight: 900; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 1px;">RANK ${c.rank.toString().padStart(2, '0')} · ${c.industry}</div>
-                        <div class="company-name">${c.name}</div>
+                        <div style="font-size: 11px; color: #94a3b8; font-weight: 900; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 1px;">RANK ${esc(String(c.rank).padStart(2, '0'))} · ${esc(c.industry)}</div>
+                        <div class="company-name">${esc(c.name)}</div>
                     </div>
-                    <div class="score-badge">${c.score}</div>
+                    <div class="score-badge">${esc(c.score)}</div>
                 </div>
 
                 <div class="sub-scores">
                     <div class="sub-score-item">
-                        <div class="sub-score-val">${c.subScores.culture}</div>
+                        <div class="sub-score-val">${esc(c.subScores.culture)}</div>
                         <div class="sub-score-label">조직문화 (40)</div>
                     </div>
                     <div class="sub-score-item">
-                        <div class="sub-score-val">${c.subScores.ceo}</div>
+                        <div class="sub-score-val">${esc(c.subScores.ceo)}</div>
                         <div class="sub-score-label">CEO 철학 (30)</div>
                     </div>
                     <div class="sub-score-item">
-                        <div class="sub-score-val">${c.subScores.review}</div>
+                        <div class="sub-score-val">${esc(c.subScores.review)}</div>
                         <div class="sub-score-label">현직자 평판 (30)</div>
                     </div>
                 </div>
@@ -132,30 +140,30 @@ export default function Step4({ fileName, stories, profile, results, onRestart }
                 <div class="analysis-grid">
                     <div class="analysis-box">
                         <div class="box-title">Matched My Experience</div>
-                        <div class="box-content" style="font-weight: 700;">${c.matchedExperienceDetail}</div>
+                        <div class="box-content" style="font-weight: 700;">${esc(c.matchedExperienceDetail)}</div>
                     </div>
                     <div class="analysis-box" style="background: #f8fafc;">
                         <div class="box-title">Verification Grounds</div>
                         <div class="box-content" style="font-size: 11px;">
-                            <strong style="color: #3a6fd8;">Culture:</strong> ${c.cultureAnalysis}<br/><br/>
-                            <strong style="color: #059669;">CEO:</strong> ${c.ceoAnalysis}<br/><br/>
-                            <strong style="color: #d97706;">Review:</strong> ${c.reviewAnalysis}
+                            <strong style="color: #3a6fd8;">Culture:</strong> ${esc(c.cultureAnalysis)}<br/><br/>
+                            <strong style="color: #059669;">CEO:</strong> ${esc(c.ceoAnalysis)}<br/><br/>
+                            <strong style="color: #d97706;">Review:</strong> ${esc(c.reviewAnalysis)}
                         </div>
                     </div>
                     <div class="analysis-box">
                         <div class="box-title">Reliability Summary</div>
-                        <div class="box-content">${c.evidenceSummary}</div>
+                        <div class="box-content">${esc(c.evidenceSummary)}</div>
                     </div>
                 </div>
 
                 <div class="appeal-box">
                     <div class="appeal-title">Strategic Appeal Point</div>
-                    <div class="box-content" style="color: #92400e; font-weight: 900; font-size: 15px;">${c.appealPoint}</div>
+                    <div class="box-content" style="color: #92400e; font-weight: 900; font-size: 15px;">${esc(c.appealPoint)}</div>
                 </div>
 
                 <div class="caution-box">
                     <div style="font-size: 10px; font-weight: 900; color: #94a3b8; text-transform: uppercase;">Cautionary Note</div>
-                    <div style="font-size: 12px; color: #e11d48; font-weight: 700; margin-top: 4px;">${c.caution}</div>
+                    <div style="font-size: 12px; color: #e11d48; font-weight: 700; margin-top: 4px;">${esc(c.caution)}</div>
                 </div>
             </div>
         `).join('')}
@@ -219,7 +227,7 @@ export default function Step4({ fileName, stories, profile, results, onRestart }
       `## TOP ${results.length} 기업 매칭 결과`,
       `| 순위 | 기업명 | 산업군 | 점수 | 신뢰도 | 어필 포인트 |`,
       `|---|---|---|---|---|---|`,
-      ...results.map(r => `| ${r.rank} | ${r.name} | ${r.industry} | ${r.score}점 | ${r.sources.every(s => s.reliability === 'verified') ? '검증됨' : '참고필요'} | ${r.appealPoint} |`),
+      ...results.map(r => `| ${r.rank} | ${r.name} | ${r.industry} | ${r.score}점 | ${r.reliability === 'Verified' ? '검색 확인' : '참고필요'} | ${r.appealPoint} |`),
       '',
       `---`,
       `Generated by CultureFit Analyzer`

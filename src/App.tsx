@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Sun, 
@@ -17,35 +17,15 @@ import {
   CheckCircle2,
   Loader2
 } from 'lucide-react';
-import Step1 from './components/Step1';
-import Step2 from './components/Step2';
-import Step3 from './components/Step3';
-import Step4 from './components/Step4';
 import LandingPage from './components/LandingPage';
 import APIKeyModal from './components/APIKeyModal';
 import { STARStory, AIProfile, TargetConditions, CompanyAnalysis } from './types';
 
-// Shared Dummy Data for visibility if not computed
-const DUMMY_RESULTS: CompanyAnalysis[] = [
-  {
-    rank: 1,
-    name: "쿠팡",
-    industry: "이커머스·물류",
-    size: "대기업",
-    score: 88,
-    reliability: 'Verified',
-    subScores: { culture: 36, ceo: 26, review: 26 },
-    matchedStories: ["데이터 분석", "문제해결", "SCM"],
-    matchedExperienceDetail: "지원자의 [이커머스 물류 최적화 프로젝트] 성과는 쿠팡이 추구하는 전사적 효율화 및 데이터 기반 의사결정 방식과 완벽히 부합합니다.",
-    cultureAnalysis: "쿠팡의 'WOW' 문화와 지원자의 도전적 태도가 일치합니다.",
-    ceoAnalysis: "김범석 의장의 고객 중심 경영 철학은 지원자의 SB 가치관과 공명합니다.",
-    reviewAnalysis: "현직자 리뷰에 따르면 주도적 업무 수행을 선호하며 지원자의 행동 패턴과 일치합니다.",
-    evidenceSummary: "지원자의 데이터 기반 문제해결 경험이 쿠팡의 'Wow the Customer'라는 핵심 가치와 완벽하게 일치합니다.",
-    sources: [{ title: "쿠팡 기업 문화 가이드", url: "https://www.coupang.jobs/kr/culture/", reliability: "verified" }],
-    appealPoint: "혁신 지향적 문화와 로켓 성장을 지향하는 리더십",
-    caution: "속도가 매우 빠른 조직이므로 업무 강도가 높게 느껴질 수 있습니다."
-  }
-];
+// 단계별 화면은 필요할 때 내려받아 첫 화면 로딩을 가볍게 한다.
+const Step1 = lazy(() => import('./components/Step1'));
+const Step2 = lazy(() => import('./components/Step2'));
+const Step3 = lazy(() => import('./components/Step3'));
+const Step4 = lazy(() => import('./components/Step4'));
 
 export default function App() {
   const [step, setStep] = useState(0); // 0 is Landing
@@ -116,7 +96,8 @@ export default function App() {
     // Only save to local state for this session, per user request
     setUserApiKey(key);
     setShowApiKeyModal(false);
-    setStep(1);
+    // 분석 도중(Step3) 키만 교체하는 경우에는 현재 단계를 유지한다.
+    setStep((s) => (s === 0 ? 1 : s));
   };
 
   return (
@@ -202,6 +183,7 @@ export default function App() {
                 transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
                 className={step < 3 ? "card p-8 md:p-12 shadow-2xl shadow-brand/5" : ""}
               >
+                <Suspense fallback={<div className="flex justify-center py-24"><Loader2 className="w-8 h-8 text-brand animate-spin" /></div>}>
                 {step === 1 && (
                   <Step1 
                     userApiKey={userApiKey}
@@ -255,6 +237,7 @@ export default function App() {
                     onRestart={restart}
                   />
                 )}
+                </Suspense>
               </motion.div>
             </AnimatePresence>
           </div>
@@ -291,7 +274,7 @@ export default function App() {
         <footer className="py-10 text-center border-t border-slate-100 dark:border-slate-800 bg-paper dark:bg-paper-dark">
           <div className="max-w-7xl mx-auto px-6 space-y-2">
              <div className="rail-label">&copy; 2026 ACLPro. All rights reserved</div>
-             <p className="text-[10px] text-ink-muted dark:text-slate-600 font-medium">Powered by Google Gemini 1.5 & Google Search Grounding</p>
+             <p className="text-[10px] text-ink-muted dark:text-slate-600 font-medium">Powered by Google Gemini 2.5 Flash & Google Search Grounding</p>
           </div>
         </footer>
       )}
